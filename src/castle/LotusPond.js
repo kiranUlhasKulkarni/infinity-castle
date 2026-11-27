@@ -30,6 +30,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { ATMOSPHERE, POND } from '../config.js';
 import { mulberry32, wrapSigned } from '../utils/math.js';
 import { castleUniforms, GLSL_COMMON } from './shaders.js';
+import { PondExtras } from './PondExtras.js';
 
 const MAX_RIPPLES = 12;
 const GLOW_RES = 128;
@@ -128,6 +129,7 @@ export class LotusPonds {
     const mistTex = mistTexture();
     const mistGeo = mistGeometry(low ? Math.round(POND.mist / 2) : POND.mist);
     this.actors = []; // Vector3s the mist parts around (Tanjiro, Kanao) — set by main
+    this.extras = new PondExtras(env); // his victims' remains and his own (additions only)
     this.slots = [];
     for (let i = 0; i < POND.perPeriod; i++) {
       const group = new Group();
@@ -149,7 +151,8 @@ export class LotusPonds {
       mist.renderOrder = 3; // after the lotuses
       group.add(water, pads, petalsHi, petalsLo, cores, mist);
       scene.add(group);
-      this.slots.push({ group, water, petalsHi, petalsLo, cores, coreMat, pads, mist, glow, glowData, pond: null, copy: new Vector3(), show: 0 });
+      const extras = this.extras.makeSlot(group);
+      this.slots.push({ extras, group, water, petalsHi, petalsLo, cores, coreMat, pads, mist, glow, glowData, pond: null, copy: new Vector3(), show: 0 });
     }
     this.hidden = true;
   }
@@ -205,6 +208,7 @@ export class LotusPonds {
       slot.pads.count = n + np;
       slot.pads.instanceMatrix.needsUpdate = true;
       slot.pads.computeBoundingSphere();
+      this.extras.fill(slot.extras, pond);
       // glow map: the light each lotus pools on the water and the bed (room-local, S × S)
       const g = new Float32Array(GLOW_RES * GLOW_RES);
       const px = S / GLOW_RES;
@@ -288,6 +292,7 @@ export class LotusPonds {
   /** hidden: the Biwa is playing (the castle is being cut / rearranged) — the water drains at once. */
   update(dt, camera, hidden) {
     this.hidden = hidden;
+    if (!hidden) this.extras.update(castleUniforms.uTime.value);
     const cam = camera.position;
     const fogD = ATMOSPHERE.glowFogDensity;
     let nearest = Infinity;

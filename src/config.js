@@ -136,6 +136,55 @@ export const POND = {
   iceFog: 0.03, // extra pale-blue haze density while inside (0 outside: the castle's void stays black)
 };
 
+/**
+ * Akaza's arena: a wide platform beside the landing deck with Destructive Death:
+ * Compass Needle glowing on its boards. Stand on its centre to cross into
+ * Koyuki's memory; the poisoned well brings you back.
+ */
+export const ARENA = {
+  size: 34, // platform width / depth (m)
+  compassRadius: 7, // the glowing pattern's radius
+  triggerRadius: 1.3, // stand this close to the centre…
+  chargeSeconds: 1.2, // …this long to cross over
+  cooldown: 3, // seconds after returning before it can fire again
+  returnOffset: 4.5, // you come back this far from the centre
+};
+
+/** Koyuki's memory: Keizo's dojo, the house, cherry trees, fireworks, the well. */
+export const MEMORY = {
+  trees: 33, // the sakura grove around the yard (24 on touch devices)
+  petals: 1100, // drifting cherry petals (half on touch devices)
+  yardRadius: 24, // invisible fence around the yard
+  statueHeight: 1.58, // Koyuki standing (the tallest point; Akaza kneels): natural human proportions
+  statueYaw: 0, // extra turn (radians) if the model's front isn't +z
+  // The Akaza & Koyuki memory (copied from ../cherry; that folder is untouched).
+  // null = the cyan-and-pink light pillar placeholder.
+  statueUrl: new URL('../koyuki-akaza.glb', import.meta.url).href,
+};
+
+/** Kokushibo's hall (Upper Moon One): a ruined tatami hall beside the landing deck. */
+export const MOON_HALL = {
+  size: 40,
+  height: 18,
+  sky: 80, // open column above the broken roof (the moon hangs in it)
+  crescents: 52, // drifting crescent-moon blades
+  splinters: 160,
+};
+
+/**
+ * Koyuki's memory music: Akaza's love theme on a hidden YouTube player, from 0:16.
+ * Set LOCAL_MEMORY_AUDIO_URL to a local .mp3 (e.g. '/memory.mp3' in /public) to use
+ * that instead (handy for mobile Safari).
+ */
+export const LOCAL_MEMORY_AUDIO_URL = null;
+export const MEMORY_MUSIC = {
+  videoId: 'shd0ikN6JSk',
+  startSeconds: 16,
+  volume: 75, // 0..100
+  fadeIn: 1.5,
+  fadeOut: 0.8,
+};
+
 export const CROWS = {
   count: 150,
   speed: 13,

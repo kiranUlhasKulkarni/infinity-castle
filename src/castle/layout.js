@@ -1,4 +1,4 @@
-import { CASTLE, POND } from '../config.js';
+import { ARENA, CASTLE, MOON_HALL, POND } from '../config.js';
 import { mulberry32, wrapPositive, wrapSigned } from '../utils/math.js';
 
 /**
@@ -175,10 +175,10 @@ class PartSink {
     if (cat === CAT.lantern && render) this.lamps.push([cx, cy, cz, 0]);
     return true;
   }
-  /** A light with no lantern mesh (the ice lotuses' cold glow): [x, y, z, cold]. */
-  light(c, cold = 1) {
+  /** A light with no lantern mesh: [x, y, z, type] (1 ice lotus, 2 crimson, 3 indigo; lanterns are 0). */
+  light(c, type = 1) {
     const P = this.P;
-    this.lamps.push([wrapPositive(c[0], P[0]), wrapPositive(c[1], P[1]), wrapPositive(c[2], P[2]), cold]);
+    this.lamps.push([wrapPositive(c[0], P[0]), wrapPositive(c[1], P[1]), wrapPositive(c[2], P[2]), type]);
   }
 }
 
@@ -205,9 +205,10 @@ class Frame {
     const h = rotatedHalf(this.q, sx / 2, sy / 2, sz / 2);
     return !this.sink.clear.blocked(p[0] + this.t[0], p[1] + this.t[1], p[2] + this.t[2], h[0], h[1], h[2], this.owner, false);
   }
-  light(x, y, z) {
+  /** A light point with no mesh: type 1 ice (Doma), 2 blood crimson, 3 indigo (Kokushibo). */
+  light(x, y, z, type = 1) {
     const p = qRotate(this.q, x, y, z);
-    this.sink.light([p[0] + this.t[0], p[1] + this.t[1], p[2] + this.t[2]]);
+    this.sink.light([p[0] + this.t[0], p[1] + this.t[1], p[2] + this.t[2]], type);
   }
   wood(kind, x, y, z, sx, sy, sz, rnd, flags, localQ) {
     return this.part(CAT.wood, x, y, z, sx, sy, sz, [kind, rnd(), 0.6 + rnd() * 0.8, 0], flags, localQ);
@@ -682,6 +683,179 @@ function lotusPond(f, rnd, { w: S, gaps }) {
   return { size: S, height: H, surf, bed, engawa: E, bridge: BW, dais: DA, bridgeTop: bTop, daisTop: dTop, buddha: { z: bz, facing: -bs, scale: BS }, lotus: Float32Array.from(lot), pads: Float32Array.from(pads) };
 }
 
+/**
+ * Akaza's arena: a wide, bare wooden platform (no houses: room to fight) with
+ * railings and lanterns around its edge and twelve short posts ringing the
+ * centre, where castle/AkazaArena.js draws the glowing Compass Needle. Cold
+ * light points make the boards around it glow cyan.
+ */
+function akazaArena(f, rnd, { w, d, gaps }) {
+  const hw = w / 2, hd = d / 2;
+  const fl = { collide: true, walkway: true };
+  f.wood(KIND.floor, 0, -0.3, 0, w, 0.6, d, rnd, fl);
+  for (const s of [-1, 1]) {
+    f.wood(KIND.beam, 0, -0.85, s * (hd - 0.25), w, 0.5, 0.4, rnd);
+    f.wood(KIND.beam, s * (hw - 0.25), -0.85, 0, 0.4, 0.5, d, rnd);
+  }
+  for (const [px, pz] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    const L = 8 + rnd() * 28;
+    f.wood(KIND.beam, px * (hw - 0.5), -0.6 - L / 2, pz * (hd - 0.5), 0.7, L, 0.7, rnd, { collide: true });
+  }
+  railing(f, rnd, 'x', -hw, hw, hd - 0.08, 0, gaps['+z'] ?? [], { lanterns: true });
+  railing(f, rnd, 'x', -hw, hw, -hd + 0.08, 0, gaps['-z'] ?? [], { lanterns: true });
+  railing(f, rnd, 'z', -hd, hd, hw - 0.08, 0, gaps['+x'] ?? [], { lanterns: true });
+  railing(f, rnd, 'z', -hd, hd, -hw + 0.08, 0, gaps['-x'] ?? [], { lanterns: true });
+  const R = ARENA.compassRadius + 1.6;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    f.wood(KIND.beam, Math.sin(a) * R, 0.55, Math.cos(a) * R, 0.26, 1.1, 0.26, rnd, { collide: true });
+  }
+  f.light(0, 2.2, 0);
+  for (let i = 0; i < 4; i++) f.light(Math.sin(i * 1.571) * 5, 1.2, Math.cos(i * 1.571) * 5);
+  return { size: w };
+}
+
+/**
+ * Kokushibo's hall (Upper Moon One), local frame, floor top y = 0.
+ * The castle parts: a tatami floor, towering pillars (the severed ones are
+ * collision-only stumps: castle/MoonHall.js draws them with their diagonal cuts
+ * and suspended tops), ruined shoji walls (dim crimson / violet paper, info.w = 2)
+ * with door openings, fallen shoji panels, and a rafter ceiling broken open
+ * over a pale-red moon. Crimson and indigo light points.
+ */
+function kokushiboHall(f, rnd, dk) {
+  const { w: S, gaps } = dk;
+  const h = S / 2, H = MOON_HALL.height;
+  const fl = { collide: true, walkway: true };
+  f.wood(KIND.floor, 0, -0.35, 0, S, 0.7, S, rnd, fl);
+  f.wood(KIND.tatami, 0, 0.04, 0, S - 2.4, 0.08, S - 2.4, rnd, fl);
+  for (const s of [-1, 1]) {
+    f.wood(KIND.beam, 0, -1.0, s * (h - 0.3), S, 0.6, 0.5, rnd);
+    f.wood(KIND.beam, s * (h - 0.3), -1.0, 0, 0.5, 0.6, S, rnd);
+  }
+  for (const [px, pz] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    const L = 12 + rnd() * 30;
+    f.wood(KIND.beam, px * (h - 0.6), -0.7 - L / 2, pz * (h - 0.6), 0.9, L, 0.9, rnd, { collide: true });
+  }
+
+  // The colonnade: two rows of six towering pillars — Moon Breathing's targets. Each is
+  // drawn by MoonHall as a base + a top on a hidden diagonal seam, 9–10.5 m up at a varied
+  // slope; only the base collides here. (Every rnd() draw of the old layout is kept, in the
+  // same order, so the walls and everything after them come out exactly as before.)
+  const cols = [];
+  for (const x of [-(h - 7), h - 7]) for (let z = -15; z <= 15; z += 6) cols.push([x, z]);
+  const order = cols.map((_, i) => i).sort(() => rnd() - 0.5);
+  const severed = new Set(order.slice(0, 5));
+  const cuts = []; // (no permanently severed pillars: they all stand, until the slash)
+  const PW = 1.0;
+  const sr = mulberry32(dk.id * 31337 + 5);
+  const slices = [];
+  cols.forEach(([x, z], i) => {
+    const cutH = 9 + sr() * 1.5, tilt = 0.38 + sr() * 0.42;
+    const low = cutH - Math.tan(tilt) * PW * 0.71;
+    if (severed.has(i)) (rnd(), rnd(), rnd()); // (the old cut's draws)
+    f.wood(KIND.beam, x, low / 2, z, PW, low, PW, rnd, { collide: true, render: false });
+    if (severed.has(i)) (rnd(), rnd(), rnd());
+    slices.push(x, z, cutH, tilt); // [x, z, cut height, slope]; the fall direction is chosen by MoonHall
+  });
+  // the fractured central pillar (the katana is driven into it)
+  f.wood(KIND.beam, 0, 1.45, 0, 1.3, 2.9, 1.3, rnd, { collide: true, render: false });
+
+  // ruined shoji walls: bays whole, torn to jagged heights, or ripped down to the board
+  const DOOR = 3.4, BAY = 3.4;
+  const paper = (lit) => [rnd(), lit, 1, 2];
+  const wall = (side, ax, cross) => {
+    const list = (gaps[side] ?? []).map(([a, b]) => [Math.max(-h, a - 0.4), Math.min(h, b + 0.4)]).sort((p, q) => p[0] - q[0]);
+    const P = (a0, a1, y0, y1, info) => {
+      const len = a1 - a0, mid = (a0 + a1) / 2, hh = y1 - y0, yc = (y0 + y1) / 2;
+      if (len < 0.2 || hh < 0.1) return;
+      if (ax === 'x') f.part(CAT.house, mid, yc, cross, len, hh, 0.2, info, { collide: true });
+      else f.part(CAT.house, cross, yc, mid, 0.2, hh, len, info, { collide: true });
+    };
+    const W = (a, y0, y1, th) => {
+      if (ax === 'x') f.wood(KIND.beam, a, (y0 + y1) / 2, cross, th, y1 - y0, th, rnd, { collide: true });
+      else f.wood(KIND.beam, cross, (y0 + y1) / 2, a, th, y1 - y0, th, rnd, { collide: true });
+    };
+    const segs = [];
+    let s0 = -h;
+    for (const [g0, g1] of list) {
+      if (g0 > s0 + 0.2) segs.push([s0, g0]);
+      s0 = Math.max(s0, g1);
+    }
+    if (h > s0 + 0.2) segs.push([s0, h]);
+    for (const [a0, a1] of segs) {
+      const nb = Math.max(1, Math.round((a1 - a0) / BAY));
+      const bw = (a1 - a0) / nb;
+      for (let b = 0; b < nb; b++) {
+        const b0 = a0 + b * bw, b1 = b0 + bw;
+        const r = rnd();
+        const top = r < 0.45 ? H : r < 0.82 ? 2.2 + rnd() * (H - 6) : 1.15; // whole / torn / ripped to the board
+        P(b0, b1, 0, top, paper(r < 0.45 ? 0.35 : 0.2));
+        if (top < H && rnd() < 0.5) P(b0 + bw * 0.3, b1 - bw * 0.15, top + 1.2 + rnd() * 2, Math.min(H, top + 3 + rnd() * 3), paper(0.15)); // a shred still hanging
+        W(b0, 0, H, 0.36);
+      }
+      W(a1, 0, H, 0.36);
+    }
+    for (const [g0, g1] of list) {
+      P(g0, g1, DOOR + 0.2, H, paper(0.25));
+      if (ax === 'x') f.wood(KIND.beam, (g0 + g1) / 2, DOOR + 0.11, cross, g1 - g0 + 0.4, 0.22, 0.34, rnd, { collide: true });
+      else f.wood(KIND.beam, cross, DOOR + 0.11, (g0 + g1) / 2, 0.34, 0.22, g1 - g0 + 0.4, rnd, { collide: true });
+    }
+  };
+  wall('+z', 'x', h - 0.12);
+  wall('-z', 'x', -h + 0.12);
+  wall('+x', 'z', h - 0.12);
+  wall('-x', 'z', -h + 0.12);
+
+  // fallen shoji panels on the tatami (lying flat or propped at an angle)
+  for (let i = 0; i < 6; i++) {
+    const x = (rnd() * 2 - 1) * (h - 5), z = (rnd() * 2 - 1) * (h - 5);
+    if (Math.hypot(x, z) < 5) continue;
+    const lean = rnd() < 0.6 ? Math.PI / 2 : 0.5 + rnd() * 0.6;
+    const q = qMul(qAxis(0, 1, 0, rnd() * Math.PI), qAxis(1, 0, 0, lean));
+    f.part(CAT.house, x, 0.2 + (lean < 1.4 ? 0.8 : 0), z, 2.6 + rnd() * 1.2, 2.2, 0.12, paper(0.1), { aabbExact: false }, q);
+  }
+
+  // the ceiling, broken open over the moon
+  const hole = [(rnd() - 0.5) * 10, (rnd() - 0.5) * 10, 11 + rnd() * 3, 9 + rnd() * 3]; // centre x, z, size x, z
+  const [hx, hz, hsx, hsz] = hole;
+  const x0 = hx - hsx / 2, x1 = hx + hsx / 2, z0 = hz - hsz / 2, z1 = hz + hsz / 2;
+  const roof = (a0, a1, b0, b1) => a1 - a0 > 0.2 && b1 - b0 > 0.2 && f.wood(KIND.roof, (a0 + a1) / 2, H + 0.3, (b0 + b1) / 2, a1 - a0, 0.6, b1 - b0, rnd, { collide: true });
+  roof(-h - 0.7, x0, -h - 0.7, h + 0.7);
+  roof(x1, h + 0.7, -h - 0.7, h + 0.7);
+  roof(x0, x1, -h - 0.7, z0);
+  roof(x0, x1, z1, h + 0.7);
+  for (let a = -h + 4; a < h - 1; a += 4) {
+    // rafters, broken off at the hole
+    const cutX = a > z0 - 0.3 && a < z1 + 0.3, cutZ = a > x0 - 0.3 && a < x1 + 0.3;
+    const runX = cutX ? [[-h, x0 + rnd()], [x1 - rnd(), h]] : [[-h, h]];
+    for (const [r0, r1] of runX) f.wood(KIND.beam, (r0 + r1) / 2, H - 0.25, a, r1 - r0, 0.4, 0.36, rnd);
+    const runZ = cutZ ? [[-h, z0 + rnd()], [z1 - rnd(), h]] : [[-h, h]];
+    for (const [r0, r1] of runZ) f.wood(KIND.beam, a, H - 0.5, (r0 + r1) / 2, 0.32, 0.3, r1 - r0, rnd);
+  }
+  for (let i = 0; i < 4; i++) {
+    // beams dangling into the hole
+    const ex = i % 2 ? x0 : x1, ez = hz + (rnd() - 0.5) * hsz * 0.6;
+    const q = qMul(qAxis(0, 1, 0, rnd() * Math.PI), qAxis(0, 0, 1, 0.5 + rnd() * 0.6));
+    f.wood(KIND.beam, ex, H - 2.2, ez, 0.36, 5 + rnd() * 2, 0.36, rnd, { aabbExact: false }, q);
+  }
+
+  // light: deep indigo in the rafters and along the walls; blood crimson only at the broken pillar
+  for (const [lx, lz] of [[-9, -9], [9, -9], [-9, 9], [9, 9]]) f.light(lx, H - 5, lz, 3);
+  f.light(0, 1.6, 1.4, 2);
+  for (const [lx, lz] of [[-(h - 3), 0], [h - 3, 0], [0, -(h - 3)], [0, h - 3]]) f.light(lx, 2.2, lz, 3);
+
+  const dir = Math.hypot(hx, hz) > 1 ? [hx / Math.hypot(hx, hz), hz / Math.hypot(hx, hz)] : [0.6, 0.8];
+  return {
+    slices: Float32Array.from(slices),
+    size: S,
+    height: H,
+    cuts: Float32Array.from(cuts),
+    hole,
+    moon: [hx + dir[0] * 20, H + MOON_HALL.sky * 0.72, hz + dir[1] * 20],
+  };
+}
+
 /* ───────────── main entry ───────────── */
 
 /**
@@ -835,9 +1009,72 @@ export function generateLayout({ seed = CASTLE.seed, anchor = [0, 0, 0], shaftHe
       }
     }
   }
+  // Akaza's arena and Kokushibo's hall: also beside the landing deck (on sides the
+  // pond didn't take), level with it and bridged to it. Own random stream, after
+  // the ponds, so Doma's halls come out exactly as before.
+  {
+    const sr = mulberry32(seed * 7919 + 11);
+    const sides = [[1, 0, 'x'], [-1, 0, 'x'], [0, 1, 'z'], [0, -1, 'z']];
+    for (let n = sides.length - 1; n > 0; n--) {
+      const m = Math.floor(sr() * (n + 1));
+      [sides[n], sides[m]] = [sides[m], sides[n]];
+    }
+    const wrapI = (d, n) => Math.abs(d - n * Math.round(d / n));
+    const gapOK = (hub, di, dkk, axis, size) => {
+      const centre = axis === 'x' ? (hub.i + di) * cx + cx / 2 : (hub.k + dkk) * cz + cz / 2;
+      const hubC = axis === 'x' ? hub.x : hub.z, hubHalf = axis === 'x' ? hub.w / 2 : hub.d / 2;
+      return Math.abs(wrapSigned(centre - hubC, axis === 'x' ? P[0] : P[2])) - hubHalf - size / 2 - 1 >= 3;
+    };
+    // a pond in the column above would be cut by the moon hall's open sky
+    const columnClear = (i, k) => [...decks.values()].every((d) => !(d.pond && d.i === i && d.k === k));
+    // beside `hub` (the landing deck; failing that, one of the other special rooms beside it)
+    const place = (flag, size, column, hub = pad) => {
+      for (const [di, dkk, axis] of sides) {
+        if (!gapOK(hub, di, dkk, axis, size)) continue;
+        const id = idx(hub.i + di, aj, hub.k + dkk);
+        let dk = decks.get(id);
+        if (dk && (dk.pond || dk.arena || dk.moonHall || dk.isAnchor)) continue;
+        const i = (((hub.i + di) % nx) + nx) % nx, k = (((hub.k + dkk) % nz) + nz) % nz;
+        if (column && !columnClear(i, k)) continue;
+        if (i === ai && k === ak) continue; // never the pad's own column
+        if (!dk) {
+          dk = { id, i, j: aj, k, x: 0, y: 0, z: 0, w: size, d: size, isAnchor: false, gaps: { '+x': [], '-x': [], '+z': [], '-z': [] }, up: 0 };
+          decks.set(id, dk);
+          type[id] = 1;
+        }
+        dk[flag] = true;
+        dk.w = dk.d = size;
+        const jx = Math.max(0, (cx - size) / 2 - 1.2), jz = Math.max(0, (cz - size) / 2 - 1.2);
+        dk.x = i * cx + cx / 2 + (sr() * 2 - 1) * jx;
+        dk.z = k * cz + cz / 2 + (sr() * 2 - 1) * jz;
+        dk.y = hub.y;
+        dk.linkPad = { axis, padFirst: di + dkk > 0, hub };
+        return dk;
+      }
+      return null;
+    };
+    // beside the landing deck; failing that, beside Doma's hall (one bridge further)
+    let hall = null;
+    for (const hub of [pad, ...[...decks.values()].filter((d) => d.linkPad && d.pond)]) if ((hall = place('moonHall', MOON_HALL.size, true, hub))) break;
+    if (hall) {
+      // open sky over the hall (the moon hangs up there): clear the column
+      for (let l = 1; l <= 8; l++) {
+        const id = idx(hall.i, hall.j + l, hall.k);
+        const d = decks.get(id);
+        if (d && wrapSigned(d.y - hall.y, P[1]) > MOON_HALL.sky) continue;
+        decks.delete(id);
+        type[id] = 0;
+      }
+    }
+    const hubs = [pad, ...[...decks.values()].filter((d) => d.linkPad && d.moonHall), ...[...decks.values()].filter((d) => d.linkPad && d.pond)];
+    for (const hub of hubs) if (place('arena', ARENA.size, false, hub)) break;
+  }
   // deck clearance (walk space above each upright deck; the whole hall for a pond)
   for (const dk of decks.values()) {
-    if (dk.pond) clear.add(dk.x, dk.y + (POND.height - 0.2) / 2, dk.z, dk.w / 2, (POND.height + 1.8) / 2, dk.d / 2, dk.id);
+    if (dk.moonHall) {
+      clear.add(dk.x, dk.y + (MOON_HALL.height - 0.2) / 2, dk.z, dk.w / 2, (MOON_HALL.height + 1.8) / 2, dk.d / 2, dk.id);
+      clear.add(dk.x, dk.y + MOON_HALL.height + MOON_HALL.sky / 2, dk.z, dk.w / 2 - 2, MOON_HALL.sky / 2, dk.d / 2 - 2, dk.id); // the open sky
+    } else if (dk.pond) clear.add(dk.x, dk.y + (POND.height - 0.2) / 2, dk.z, dk.w / 2, (POND.height + 1.8) / 2, dk.d / 2, dk.id);
     else clear.add(dk.x, dk.y + HEAD_ROOM / 2 - 0.3, dk.z, dk.w / 2, HEAD_ROOM / 2 + 0.3, dk.d / 2, dk.id);
   }
 
@@ -885,8 +1122,8 @@ export function generateLayout({ seed = CASTLE.seed, anchor = [0, 0, 0], shaftHe
   // the landing deck's own bridge to Doma's hall (first, so nothing else takes its space)
   for (const dk of decks.values()) {
     if (!dk.linkPad) continue;
-    const { axis, padFirst } = dk.linkPad;
-    dk.padLinked = padFirst ? tryLink(pad, dk, axis, false) : tryLink(dk, pad, axis, false);
+    const { axis, padFirst, hub = pad } = dk.linkPad;
+    dk.padLinked = padFirst ? tryLink(hub, dk, axis, false) : tryLink(dk, hub, axis, false);
   }
   for (const a of decks.values()) {
     for (const axis of ['x', 'z']) {
@@ -919,7 +1156,7 @@ export function generateLayout({ seed = CASTLE.seed, anchor = [0, 0, 0], shaftHe
     for (const wk of walkways) if (wk.a !== undefined) parent.set(find(wk.a), find(wk.b));
     const sizes = new Map();
     for (const k of decks.keys()) sizes.set(find(k), (sizes.get(find(k)) ?? 0) + 1);
-    return { pondNextToPad: [...decks.values()].some((d) => d.padLinked), decks: decks.size, walkways: walkways.length, flat: walkways.filter((w) => w.flat).length, largestGroup: Math.max(...sizes.values()), padGroup: sizes.get(find(idx(ai, aj, ak))) };
+    return { pondNextToPad: [...decks.values()].some((d) => d.pond && d.padLinked), arenaLinked: [...decks.values()].some((d) => d.arena && d.padLinked), hallLinked: [...decks.values()].some((d) => d.moonHall && d.padLinked), decks: decks.size, walkways: walkways.length, flat: walkways.filter((w) => w.flat).length, largestGroup: Math.max(...sizes.values()), padGroup: sizes.get(find(idx(ai, aj, ak))) };
   })();
 
   /* 4 ─ build walkways (before compounds so their parts respect walkway space) */
@@ -933,11 +1170,23 @@ export function generateLayout({ seed = CASTLE.seed, anchor = [0, 0, 0], shaftHe
   }
 
   /* 5 ─ upright compounds (and the ponds) */
-  const ponds = [];
+  const ponds = [], arenas = [], moonHalls = [];
   for (const dk of decks.values()) {
     const f = new Frame(sink, QI, [dk.x, dk.y, dk.z], dk.id);
     const fr = mulberry32(dk.id * 104729 + seed * 13);
     // a pond no walkway reached stays an ordinary (huge) deck
+    if (dk.arena) {
+      const rec = akazaArena(f, fr, dk);
+      rec.c = [wrapPositive(dk.x, P[0]), wrapPositive(dk.y, P[1]), wrapPositive(dk.z, P[2])];
+      arenas.push(rec);
+      continue;
+    }
+    if (dk.moonHall) {
+      const rec = kokushiboHall(f, fr, dk);
+      rec.c = [wrapPositive(dk.x, P[0]), wrapPositive(dk.y, P[1]), wrapPositive(dk.z, P[2])];
+      moonHalls.push(rec);
+      continue;
+    }
     if (dk.pond && Object.values(dk.gaps).some((l) => l.length)) {
       const rec = lotusPond(f, fr, dk);
       rec.c = [wrapPositive(dk.x, P[0]), wrapPositive(dk.y, P[1]), wrapPositive(dk.z, P[2])];
@@ -996,7 +1245,9 @@ export function generateLayout({ seed = CASTLE.seed, anchor = [0, 0, 0], shaftHe
 
   const out = pack(sink, P, A);
   out.ponds = ponds;
-  out.stats = { ...stats, ponds: ponds.length };
+  out.arenas = arenas;
+  out.moonHalls = moonHalls;
+  out.stats = { ...stats, ponds: ponds.length, arenas: arenas.length, moonHalls: moonHalls.length };
   return out;
 }
 

@@ -64,8 +64,18 @@ src/castle/
   layout.js                    procedural generator (pure data; also runs in a worker)
   layout.worker.js             builds the next castle off the main thread
   CastleMeshes.js              the 3 InstancedMeshes, trapdoor, morph, assembly
+  Remains.js                   the shared disintegration motif: burning cloth, crumbling props, ash + embers
+  Aftermath.js                 Doma's and Akaza's remains (built on Remains.js)
+  MoonHallEvents.js            Kokushibo's remains + the Moon Breathing colonnade sequence
   LotusPond.js                 Doma's Lotus Pond: the water shader, ice lotuses, mist, biome trigger
   IceBuddha.js                 Renge Bodhisattva (procedural ice Buddha) and the 15 s Icicle Breath
+  PondExtras.js                Doma's victims: two frost-covered corner piles of the dead
+  AkazaArena.js                Akaza's platform: the Compass Needle floor shader, embers, portal trigger
+  MoonHall.js                  Kokushibo's hall: severed pillars, crescent blades, the moon, katana, flute
+src/memory/KoyukiMemory.js     Koyuki's memory: sky, layout, dojo, house, well, collision, the statue + loadAkazaKoyukiModel()
+src/memory/MemoryScenery.js    the sakura grove, grass, fireflies, tōrō, curved tile roofs, canvas textures
+src/memory/hanabi/             the fireworks show engine, copied from ../fireworks (untouched) + env.js shim
+src/audio/MemoryMusic.js       the memory's own music (YouTube shd0ikN6JSk from 0:16, or a local file) with fades
   shaders.js                   wood / tatami / shoji / lantern shaders, fog, lighting
   Collision.js                 spatial hash + Raycaster proxy + capsule push-out
   buckets.js                   the collision spatial hash as flat arrays (built in the worker)
@@ -80,6 +90,7 @@ src/fx/                        crows (boids), atmosphere (void, embers, speed st
 src/audio/                     synthesized SFX (biwa strum, steps, caws, wind), YouTube BGM
 tanjiro_arena_of_valor.glb     Tanjiro (also in ../fireworks as tanjiro.glb)
 kanao.glb                      Kanao, copied from ../fireworks/public/models (fireworks is untouched)
+koyuki-akaza.glb               the Akaza & Koyuki memory statue, copied from ../cherry (cherry is untouched)
 ```
 
 ## The castle
@@ -90,6 +101,27 @@ kanao.glb                      Kanao, copied from ../fireworks/public/models (fi
 * **Rendering.** About 90k instances are drawn in 3 draw calls (wood, shoji houses, lanterns). The vertex shader draws each instance's copy nearest the camera, which is what makes the castle endless at no CPU cost. It also skips anything past the fog (150 m; the fog is thinner than before so the castle stretches further into the dark) and thin pieces too small to matter.
 * **Look.** Procedural plank grain, tatami weave, and pen-and-ink box edges taken from the blueprint drawing. The shoji have lattice paper lit from inside (HDR, so it blooms), occasional silhouettes behind the paper, and far shoji average into a soft glow. Lighting comes from the 8 nearest lanterns, a warm ambient field, and a faint crimson haze rising from the abyss below.
 * **Bloom.** `UnrealBloomPass` runs on a half-float target with a threshold of 1.0, so only paper and lanterns glow. Strength 0.595 and shoji brightness 0.7 are both 30% below the first version (`RENDER.bloom`, `CASTLE.shojiBrightness`). ACES tone mapping, then a grade pass with vignette, grain, chromatic aberration, a red strum flash and a radial speed blur in freefall.
+
+## The Upper Moons' aftermath (`Remains.js`, `Aftermath.js`)
+
+What each demon left behind when he crumbled, in one shared motif, so all three rooms read as a set.
+
+* **Burning cloth.** A procedural canvas pattern whose alpha channel holds a burn field: ragged and noisy at the edges, solid inside.
+  * The material eats the cloth away below a burn front that slowly creeps in and back out, about 9–12 s per cycle.
+  * Along the front the cloth chars and smoulders in each demon's own ember colour, flickering; a soft rim light picks out the folds.
+  * The sheets are crumpled plane geometry lying flat on the floor.
+* **Crumbling props.** The same idea in 3D: a noise dissolve that slowly comes and goes, with embers burning along its edge.
+* **Ash and embers.** GPU points drift up off each pile: pale ash, the demon's embers, and for Doma some icy glints.
+* **Cost:** one clock per scene drives every uniform. Materials, textures and geometry are built once and shared (Doma's three halls share one set). Nothing is created at runtime, so castle rebuilds and portal trips allocate nothing new.
+* **The three piles:**
+
+| Room | Where | Remains |
+| --- | --- | --- |
+| Kokushibo | beside the katana pillar | the purple-and-black checkered kimono and black hakama, violet embers, the cracked flute in two halves in the folds under a pale glow |
+| Doma | on the dais of every Lotus Pond hall | his crimson robe with gold roundels and dark trousers, a half-open golden war fan on the robe, a closed one beside it slowly crumbling away, warm orange embers against the ice, frost crystals and icy glints, a pale cold rim |
+| Akaza | on the outer edge of the Compass Needle, front-left of where you arrive, on the bisector between a long and a short needle (the needle lines nearby turn ember-warm under it) | his pale-magenta haori with indigo bands and navy trousers, his blue prayer-bead bindings (wrists and ankles, one strand snapped and scattered), in a shallow crater of radial cracks and dust, crimson-orange embers, a stark white pool of light |
+
+* **When they show:** they aren't triggered; they're simply there, smouldering, whenever their room is drawn. Their clock only runs while the room is in view, and they hide with it (for example during a Biwa rebuild or inside Koyuki's memory).
 
 ## Doma's Lotus Pond (a rare boss room)
 
@@ -124,7 +156,7 @@ Three decks per castle become Doma's hall. One is right next to the deck you lan
   * the drifting embers, which turn to frost motes;
   * the `UnrealBloomPass` mip tints, from white-warm to cyan;
   * the final colour grade.
-* **A safe zone.** While Tanjiro is inside a hall, the Biwa's hidden timer pauses (and the touch Biwa button greys out). It resumes the moment he steps out, as the lights start lerping back to orange. `main.js` sets `biwa.safe` from the hall's trigger volume every frame.
+* **A safe zone.** Doma's hall, Kokushibo's hall, Akaza's arena and Koyuki's memory are all safe from the Biwa. While Tanjiro is inside any of them, the hidden timer pauses and the touch Biwa button greys out. It resumes the moment he steps back into the open castle, so the traps happen while you roam it. `main.js` sets `biwa.safe` every frame from each room's trigger volume: the hall's box, Kokushibo's hall box, and the arena platform's footprint.
 * **Renge Bodhisattva.** A seated ice Buddha, about 11 m tall, sits on a lotus throne in the water at the back of the hall (the half whose wall has fewer doors), facing the bridge.
   * **The figure.** There's no GLTF, so `IceBuddha.js` builds it from smooth primitives:
     * a lathed torso, crossed legs and upturned soles;
@@ -147,6 +179,114 @@ Three decks per castle become Doma's hall. One is right next to the deck you lan
 * **In-room haze.** The castle shader's fog gains a pale-blue term whose density lerps from 0 to `POND.iceFog` with the 3 s palette shift, and back to 0 when you leave, so the rest of the castle stays black.
 * **Phones.** Phones never pay for transmission. The water shader drops one noise layer and the caustics. Half the mist. The Buddha uses the metallic fallback.
 * **Debug.** With `?debug`, press **P** to jump to the nearest hall, or call `__castle.toPond()`.
+
+### Doma's victims (`PondExtras.js`)
+
+This leaves the hall's architecture, lighting and ice lotuses as they were. The pink lotuses are gone; only the frozen ones remain.
+
+* **Two corner piles.** Two random corners of the engawa are heaped with the dead: 15 corpses each, plus 10 loose skulls.
+  * **The heap:** bodies are stacked and tipped over one another at the corner itself, up to about knee height.
+  * **Spreading out:** they thin out along both walls, and a couple spill half-submerged into the shallow water.
+* **The look.** Low-poly bones with baked vertex colours: rime settled on every upward face, and drifts half burying them.
+* **Placement.** Positions come from each hall's own data, so they're stable per hall and the layout generator is untouched.
+
+## Akaza's arena and Koyuki's memory
+
+* **The arena.** A bare 34 m wooden platform beside the landing deck, level with it and joined to it by its own bridge. If the landing deck has no free side, it goes beside Kokushibo's hall or Doma's hall instead (one bridge further).
+* **Destructive Death: Compass Needle.** One floor shader in glowing ice-cyan, with no outer border: only the sharp snowflake compass sits on the boards.
+  * twelve tapered needles of alternating length, with snowflake branches and diamond tips;
+  * an inner ring of ticks and a ring of jewels, turning in opposite directions;
+  * pulse rings running all the way out to the needle tips, fading at the end;
+  * blue-white embers drifting up off it.
+* **The portal, about 1.2 s.** Stand on the centre for 1.2 s:
+  1. A twelve-armed white-cyan snowflake blooms over the screen (0.45 s, ease-in).
+  2. At its peak the worlds swap instantly, with no hold.
+  3. The snowflake opens from the centre outward to reveal the night (0.75 s, ease-out).
+
+  The transition runs on real clock time, so a slow frame can never stretch it. The well back uses the same 0.45 s + 0.75 s timing with a water ripple instead.
+  * **Prebuilt:** the whole memory is built at start-up and kept hidden. Behind the loading screen, once the statue has loaded:
+    * all its shaders are compiled (with its fog);
+    * all its textures and buffers are uploaded;
+    * one real frame of it is drawn through the full post chain, because drivers finish some work only on a program's first real draw.
+
+    The swap itself only flips visibility, lighting, fog and collision.
+* **Koyuki's memory** (`memory/KoyukiMemory.js` + `memory/MemoryScenery.js`, its own scene group):
+  * **The sakura grove.** 33 cherry trees (24 on touch devices) close in around the yard, the dojo and the house. They're placed in two passes, a ring and then the gaps, so the grove feels enclosing.
+    * **Trunks and branches:** tapered, bent trunks with root flare and banded bark split into limbs and 3–4 twigs each.
+    * **Canopies:** fluffy, volumetric clouds of blossom. Every twig tip, every limb's midpoint and a double crown carry a lumpy ball of 40 blossom cards (22 on touch), about 28,000 in all, in one InstancedMesh.
+      * **No flat sheets:** the cards always face the camera, each turned its own way, so you never see one edge-on.
+      * **Shaded like a ball:** each card knows its tuft's centre, so the shader lights the tuft as a sphere. It's moonlit and sky-lit on top and on the moon side, darker underneath, and in shadow deep inside.
+      * **Glow and sway:** a faint night glow and the fireworks' light play over the blossoms, and the tufts sway in gusts, the outside more than the inside.
+      * **The texture:** a hand-painted cluster of five-petalled flowers. Each petal is notched and shaded from a pale base to a blush edge, with rosy centres and stamens; a layer of shadowed flowers sits beneath lit ones, with buds and a few new leaves.
+    * **Petals:** 1,100 drift down and tumble (half on touch devices). Any that pass right against the lens are hidden.
+  * **Architecture.**
+    * **Keizo's dojo:** layered roofs of dark kawara tiles, the eaves curving and sweeping up at the corners; the 素流道場 board; amber shoji with fine kumiko lattices.
+    * **The house:** a low tiled skirt roof over its engawa, the main hipped roof above, and glowing kumiko shoji along the front.
+    * **The yard:** stepping-stone paths lined with glowing stone tōrō lanterns, and tall grass swaying along the fence and around the trees.
+  * **The well:** cobblestone courses, a pitched roof on braced posts, a pulley, and the bucket hanging on its rope over dark, rippling water.
+  * **Hanabi: the show from the fireworks project.** The engine, shells, choreography, physics and shaders are copied from `../fireworks/src/fireworks` into `memory/hanabi/`; the fireworks project itself is untouched. `hanabi/env.js` re-homes the few shared pieces it needs.
+    * **The show:** endless and 360°, in three sectors (two on touch devices). Each runs 14 s movements:
+      * a dense body of peonies, chrysanthemums, rings, palms, willows and glitter;
+      * a crescendo;
+      * golden kamuro canopy curtains and hearts.
+    * **Rendering:** every star is a GPU particle with analytic drag and gravity, motion-blur streaks, strobe crackle, embers and drifting smoke. Rockets climb from beyond the hills on sparkling trails.
+    * **Particle pools:** 1.2 M particles (450 k on touch devices). The pools are uploaded at start-up.
+    * **Smoke:** thinned to 30% for the enclosed yard.
+    * **Flashes:** the strongest bursts flash light over the yard, the canopies and the sky.
+    * **Each visit:** a fresh show starts when you arrive and stops when you leave.
+  * **Fireflies.** 480 warm golden-amber fireflies (300 on touch devices), each pulsing on its own beat with a bloom halo.
+    * **Where they drift:** a third through the yard and along the paths at walking height, all around you; the rest around the trees, the grass by the fence, the well and the statue.
+* **Music.** Akaza's love theme (YouTube `shd0ikN6JSk`) plays on a second hidden IFrame player, created on your first click so autoplay rules allow it later.
+  * **Entering:** the castle's music and wind fade out; the theme seeks to 0:16, plays and ramps from 0 to 75 over 1.5 s.
+  * **The well:** it fades to 0 over 0.8 s and pauses, and the castle's audio comes back.
+  * **Local file:** set `LOCAL_MEMORY_AUDIO_URL` in `config.js` to a local `.mp3` to use that instead (e.g. for mobile Safari).
+  * **Mute:** the music bars' mute applies to both tracks.
+* **The Akaza & Koyuki memory.** The `akazaKoyukiAnchor` stands in a softly spotlit clearing under the largest cherry tree. `koyuki-akaza.glb` loads there automatically (`MEMORY.statueUrl`):
+  * **Placement:** scaled so Koyuki stands 1.58 m, feet on the yard, turned so the embrace reads in profile from where you arrive.
+  * **Material:** the colour texture is kept but softened and faintly self-lit, pulsing slowly.
+  * **Rim:** a fresnel rim shifts between sakura pink `#ffb7d5` and snowflake cyan `#9be8ff`.
+  * **Translucency:** 0.88 opacity, with a depth pre-pass so only the front surfaces draw.
+  * **Atmosphere:** pink and cyan motes rise around it, and a warm light shines from above.
+  * **Swapping:** `window.loadAkazaKoyukiModel(url)` swaps in another model the same way.
+* **Going back.** Walk up to the well, or jump in. You return 4.5 m from the Compass Needle, facing it, and it won't fire again for 3 s.
+* **While inside the memory:**
+  * Collision is the memory's own box set: ground, buildings, trunks, lanterns, the well's rim and an invisible ring fence.
+  * The Biwa timer pauses.
+  * Kanao comes with you.
+
+## Kokushibo's hall (Upper Moon One)
+
+A ruined 40 m tatami hall beside the landing deck. If the landing deck has no free side, it goes beside Doma's hall instead (one bridge further). In 100 random castles it was always present and always bridged.
+
+* **Architecture.** Two rows of towering dark-wood pillars:
+  * **Severed pillars:** five are cut cleanly on sharp diagonals. Each top half hangs mid-collapse, lifted off the cut, sliding down it and tipping, with blood-crimson light burning along the cut edges and a slash streak in the gap. They're drawn by `MoonHall.js`; the stumps collide.
+  * **Shoji walls:** torn to jagged heights or ripped down to the board, with dim crimson and violet paper behind them.
+  * **The floor:** fallen shoji panels and splinters across the tatami.
+  * **The roof:** rafters broken open around a hole, with beams dangling into it.
+* **Moon breathing.** 52 crescent-moon blades (one InstancedMesh, about 40 on touch devices) in pale gold, deep violet and blood crimson drift, spin erratically and dart now and then.
+* **Lighting and sky.** A massive pale-red moon hangs in the open column above the hole in the roof. Stepping in lerps the palette over 3 s, the same way Doma's hall does:
+  * indigo ambient light;
+  * crimson bounce light and character rims;
+  * darkened wood;
+  * a violet-crimson grade and bloom tint.
+* **The centrepiece.** A fractured central pillar with glowing cracks holds a cursed katana, driven in at an angle: dark crimson, with tiny glowing yellow eyes along the blade. The pillar's top half lies across the tatami.
+* **What he left behind** (`MoonHallEvents.js`). Beside the katana pillar, in the open, lies a collapsed pile of his clothes where he disintegrated.
+  * **The cloth:** crumpled layers of the dark purple-and-black checkered kimono (a sleeve bunched to one side) and the black pleated hakama, lying flat.
+  * **Burned edges:** each layer's edges are burned away into ragged holes, charred black, and still smouldering violet along the burn line.
+  * **Ash and embers:** ash and faint violet embers drift slowly up off it.
+  * **The flute:** the cracked wooden flute, broken into two angled halves with a splintered break, lies in the folds. A faint pale rim and a soft pool of light on the cloth catch the eye. This is the one flute; it moved here from its old spot on the floor.
+* **Moon Breathing: the whole colonnade.** The hall's colonnade is two rows of six towering dark-wood pillars. Each is a base plus a top on a hidden diagonal seam, cut 9–10.5 m up at a varied slope, so they don't all match. The central katana pillar always stays as it is. Every 16–22 s, while you're in the hall, all twelve go at once:
+  1. **The sweeping slash:** a vast crescent, about 64 m across, sweeps the length of the hall low overhead in 1.1 s, trailing echoes and a swarm of chaotic crescent shards. It's drawn as a blade of light: a white-gold cutting edge, a blood-crimson inner edge and a faint body fading toward the tips, so it reads sharply without washing out the hall. Each pillar's seam flares bright crimson as the wave passes it.
+  2. **The held beat:** 0.3 s with every cut glowing, each top slipping a hand's breadth down its seam.
+  3. **The collapse:** the tops slide off and crash onto the tatami in a cascade, each 0.05–0.15 s after the last, so the impacts roll around you.
+     * **Where they fall:** inward, each steered clear of the katana pillar, its fallen top, the kimono and the others.
+     * **Debris:** splinters burst out (one pooled InstancedMesh), and dust clouds roll out along each fallen trunk.
+  4. **The earthquake:** every slam jolts the camera again: a heavy, multi-impact shake tapering smoothly to nothing over about 2 s. It's layered on the camera position, so mouse and touch look keep working. Dust and tiny embers shake loose from the rafters all over the hall.
+  5. **Back to normal:** after about 4 s on the floor the fallen halves dissolve, burning away at the edges. All twelve pillars re-form whole in a faint pale-crimson moonlight shimmer, seams invisible again.
+
+  Only the bases collide. The kimono moved slightly (still beside the katana pillar) to stay clear of the falling pillars. The permanently severed pillars are gone: the whole colonnade stands until the slash. The lighting, crescents, torn shoji, katana pillar and walls are unchanged. (The layout keeps every one of its old random draws, in order, so nothing else moved.)
+
+**Debug.** With `?debug`, **P** jumps to Doma's hall, **O** to the Compass Needle and **L** to Kokushibo's hall.
 
 ## Characters
 

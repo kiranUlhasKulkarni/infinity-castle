@@ -1,12 +1,15 @@
 import './styles.css';
 import { ACESFilmicToneMapping, Clock, Color, HemisphereLight, PerspectiveCamera, PointLight, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import Stats from 'three/examples/jsm/libs/stats.module.js';
-import { ATMOSPHERE, CAMERA, CASTLE, COMPANION, OPENING, POND, RENDER } from './config.js';
+import { ARENA, ATMOSPHERE, CAMERA, CASTLE, COMPANION, OPENING, POND, RENDER } from './config.js';
 import { generateLayout } from './castle/layout.js';
 import { buildBuckets } from './castle/buckets.js';
 import { CastleMeshes, lampColor } from './castle/CastleMeshes.js';
 import { LotusPonds } from './castle/LotusPond.js';
 import { IceBuddha } from './castle/IceBuddha.js';
+import { AkazaArena } from './castle/AkazaArena.js';
+import { MoonHall } from './castle/MoonHall.js';
+import { KoyukiMemory } from './memory/KoyukiMemory.js';
 import { Collision } from './castle/Collision.js';
 import { castleUniforms } from './castle/shaders.js';
 import { Biped, rimUniform } from './player/Biped.js';
@@ -18,6 +21,7 @@ import { Atmosphere } from './fx/Atmosphere.js';
 import { Post } from './fx/Post.js';
 import { AudioEngine } from './audio/AudioEngine.js';
 import { Music } from './audio/Music.js';
+import { MemoryMusic } from './audio/MemoryMusic.js';
 import { BiwaDrop, fallDistance } from './BiwaDrop.js';
 import { Estate, ROOM_RESERVE, roomLayout } from './Estate.js';
 
@@ -58,6 +62,14 @@ const estate = new Estate(scene); // the tatami room of the opening
 const ponds = new LotusPonds(scene, renderer, { low: TOUCH }); // Doma's water + ice lotuses (the hall itself is castle geometry)
 ponds.setLayout(layout);
 const buddha = new IceBuddha(ponds); // Renge Bodhisattva at the back of the water + the Icicle Breath
+const arena = new AkazaArena(scene, { low: TOUCH }); // Akaza's platform: the Compass Needle (portal)
+arena.setLayout(layout);
+const moonHall = new MoonHall(scene, { low: TOUCH }); // Kokushibo's ruined hall
+moonHall.setLayout(layout);
+const memory = new KoyukiMemory(scene, { low: TOUCH }); // Koyuki's memory (its own scene group)
+// ready-to-use: window.loadAkazaKoyukiModel('/path/model.glb') swaps the statue in the memory's clearing
+window.loadAkazaKoyukiModel = (url, opts) => memory.loadAkazaKoyukiModel(url, opts);
+let castleLayout = layout; // the castle currently standing (its collision is restored from this)
 collision.setLayout(roomLayout(layout.period, estate)); // phase 1: just the room
 
 /* ───────────── lights for the (toon-shaded) character ───────────── */
@@ -74,6 +86,8 @@ scene.add(heroFill);
 
 const audio = new AudioEngine();
 const music = new Music();
+const memoryMusic = new MemoryMusic(); // Akaza's love theme, only inside Koyuki's memory
+music.alsoPlaying = () => memoryMusic.playing; // the equalizer dances for either track
 const character = new Biped(scene, TANJIRO);
 const controller = new Controller(camera, renderer.domElement, character, collision);
 controller.spawn(SPAWN);
@@ -94,7 +108,7 @@ post.setSize(innerWidth, innerHeight, pixelRatio);
 /* ───────────── touch controls (touch screens only) ───────────── */
 
 let touch = null;
-const canBiwa = () => phase === 'explore' && !biwa.active && !biwa.safe && controller.grounded && controller.interaction === 'none';
+const canBiwa = () => phase === 'explore' && world === 'castle' && !biwa.active && !biwa.safe && controller.grounded && controller.interaction === 'none';
 if (TOUCH) {
   import('./input/TouchControls.js').then(({ TouchControls }) => {
     touch = new TouchControls(controller, { onBiwa: () => canBiwa() && biwa.trigger('strum') });
@@ -110,7 +124,20 @@ const shiftAll = (dx, dy, dz) => {
   companion.shift(dx, dy, dz);
   crows.shift(dx, dy, dz);
 };
-const biwa = new BiwaDrop({ controller, castle, collision, audio, onShift: shiftAll, seed: CASTLE.seed, onCommit: (next) => ponds.setLayout(next) });
+const biwa = new BiwaDrop({
+  controller,
+  castle,
+  collision,
+  audio,
+  onShift: shiftAll,
+  seed: CASTLE.seed,
+  onCommit: (next) => {
+    castleLayout = next;
+    ponds.setLayout(next);
+    arena.setLayout(next);
+    moonHall.setLayout(next);
+  },
+});
 
 character.onStep = (speed) => {
   if (!controller.wading) audio.step(speed); // in the pond the strides splash instead (controller.onSplash)
@@ -189,12 +216,18 @@ Promise.all([
   character.load((p) => ((progress[0] = p), showProgress())),
   kanao.load((p) => ((progress[1] = p), showProgress())).catch((err) => console.warn('[kanao] failed to load — continuing without her', err)),
 ])
-  .then(() => {
+  .then(async () => {
     // Pre-fling every castle block now, behind the gate, while the castle is
     // hidden: the drop itself then costs nothing but a visibility flip.
     castle.assemble(SPAWN, PAD, CASTLE.seed + 1, OPENING.fallSeconds - 0.7);
     ponds.warm(renderer, camera); // compile the water + both lotus looks now, not on first sight
     buddha.warm(renderer, scene, camera); // and both looks of the ice Buddha
+    for (const g of [arena.group, moonHall.group]) g.visible = true;
+    renderer.compile(scene, camera); // Akaza's compass, Kokushibo's ruins
+    for (const g of [arena.group, moonHall.group]) g.visible = false;
+    await memory.statueReady; // (the statue is small; it's usually already here)
+    memory.warm(renderer, camera); // Koyuki's memory (with its fog)
+    prewarmMemoryFrame(); // one real frame of it through the whole post chain, so the first portal doesn't hitch
     bar.style.transform = 'scaleX(1)';
     gate.classList.add('gate--ready');
     prompt.textContent = TOUCH ? 'Tap to enter' : 'Click to enter';
@@ -210,6 +243,7 @@ function enter() {
   entered = true;
   audio.unlock(); // user gesture: audio may start now
   music.play();
+  memoryMusic.init(); // inside the gesture, so it may start later
   controller.enabled = true;
   renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
   gate.classList.add('gate--leaving');
@@ -219,7 +253,9 @@ function enter() {
 gate.addEventListener('click', enter);
 window.addEventListener('keydown', (e) => {
   if (!entered && (e.code === 'Enter' || e.code === 'Space')) enter();
-  if (DEBUG && e.code === 'KeyP' && phase === 'explore') window.__castle.toPond();
+  if (DEBUG && e.code === 'KeyP' && phase === 'explore' && world === 'castle') window.__castle.toPond();
+  if (DEBUG && e.code === 'KeyO' && phase === 'explore' && world === 'castle') window.__castle.toArena();
+  if (DEBUG && e.code === 'KeyL' && phase === 'explore' && world === 'castle') window.__castle.toMoonHall();
   if (DEBUG && e.code === 'KeyB') {
     if (phase === 'estate') drop();
     else if (phase === 'explore') biwa.trigger('strum');
@@ -315,22 +351,190 @@ function estateLamps(p) {
 // the colour grade. Leaving lerps it all back.
 const WARM = { sky: new Color(0x8a4a30), ground: new Color(0x1a0606), abyss: new Color(ATMOSPHERE.abyssGlow), hero: new Vector3(0.5, 0.21, 0.08), fill: new Color(1, 0.62, 0.38) };
 const COLD = { sky: new Color(0x2c5878), ground: new Color(0x04101a), abyss: new Color(0x04162a), hero: new Vector3(0.1, 0.27, 0.48), fill: new Color(0.5, 0.78, 1.0), rim: new Color(0.42, 0.78, 1.0) };
+// Kokushibo's hall: deep indigo ambient, blood-red bounce and rim light
+const MOON = { sky: new Color(0x181040), ground: new Color(0x1a0205), abyss: new Color(0x0c0414), hero: new Vector3(0.09, 0.05, 0.24), fill: new Color(0.45, 0.32, 0.85), rim: new Color(1.0, 0.14, 0.18) };
 let biome = 0; // 0..1, linear in time
 let biomeK = 0; // eased
+let moonB = 0, moonK = 0; // the same for Kokushibo's hall
 const _lc = new Vector3();
 function updateBiome(dt, p) {
-  const target = phase === 'explore' && ponds.inside(p) >= 0 ? 1 : 0;
+  const exploring = phase === 'explore' && world === 'castle';
+  const target = exploring && ponds.inside(p) >= 0 ? 1 : 0;
   biome += clampAbs(target - biome, dt / POND.transitionSeconds);
   biomeK = biome * biome * (3 - 2 * biome);
-  const k = biomeK;
+  const mt = exploring && moonHall.inside(p) ? 1 : 0;
+  moonB += clampAbs(mt - moonB, dt / POND.transitionSeconds);
+  moonK = moonB * moonB * (3 - 2 * moonB);
+  const k = biomeK, m = moonK;
   castleUniforms.uBiome.value = k;
-  castleUniforms.uAbyss.value.copy(WARM.abyss).lerp(COLD.abyss, k);
-  castleUniforms.uHeroLight.value.lerpVectors(WARM.hero, COLD.hero, k);
-  hemi.color.copy(WARM.sky).lerp(COLD.sky, k);
-  hemi.groundColor.copy(WARM.ground).lerp(COLD.ground, k);
-  rimUniform.value.lerp(COLD.rim, k); // (the Biwa sets the warm rim each frame)
-  post.setBiome(k);
+  castleUniforms.uMoon.value = m;
+  castleUniforms.uAbyss.value.copy(WARM.abyss).lerp(COLD.abyss, k).lerp(MOON.abyss, m);
+  castleUniforms.uHeroLight.value.lerpVectors(WARM.hero, COLD.hero, k).lerp(MOON.hero, m);
+  hemi.color.copy(WARM.sky).lerp(COLD.sky, k).lerp(MOON.sky, m);
+  hemi.groundColor.copy(WARM.ground).lerp(COLD.ground, k).lerp(MOON.ground, m);
+  rimUniform.value.lerp(COLD.rim, k).lerp(MOON.rim, m); // (the Biwa sets the warm rim each frame)
+  post.setBiome(k, m);
   castleUniforms.uIceFog.value = POND.iceFog * k; // frost haze only inside the hall
+}
+
+/* ───────────── Koyuki's memory: the portal ───────────── */
+// castle → (snowflake dissolve) → memory → (well ripple) → castle. The castle's
+// scene state (background, fog, exposure, light ranges) is saved on the way in
+// and restored exactly on the way out; everything per-frame recomputes itself.
+let world = 'castle'; // castle | toMemory | memoryIn | memory | toCastle | castleIn
+const portal = { t: 0, centre: new Vector3(), heading: 0, saved: null };
+// ~1.2 s in all: 0.45 s ease-in to white-cyan, the swap at the peak (no hold), 0.75 s ease-out reveal
+const WIPE_IN = 0.45, WIPE_OUT = 0.75;
+const easeIn = (k) => k * k;
+const easeOut = (k) => 1 - (1 - k) * (1 - k);
+const caption = document.createElement('div');
+caption.className = 'caption';
+document.body.appendChild(caption);
+function showCaption(text) {
+  caption.textContent = text;
+  caption.classList.remove('caption--on');
+  void caption.offsetWidth;
+  caption.classList.add('caption--on');
+}
+const setCastleShown = (v) => {
+  for (const k of Object.keys(castle.cats)) castle.cats[k].mesh.visible = v;
+  crows.mesh.visible = v;
+  atmosphere.sky.visible = v;
+  atmosphere.embers.visible = v;
+};
+arena.onTrigger = (centre) => {
+  if (world !== 'castle' || biwa.active) return;
+  world = 'toMemory';
+  portal.t = 0;
+  portal.centre.copy(centre);
+  portal.heading = controller.heading;
+  controller.locked = true;
+  audio.chime?.();
+};
+function enterMemory() {
+  portal.saved = {
+    background: scene.background,
+    fog: scene.fog,
+    exposure: renderer.toneMappingExposure,
+    hemi: hemi.intensity,
+    lamps: lampLights.map((l) => [l.distance, l.decay, l.intensity]),
+    fill: [heroFill.intensity, heroFill.distance],
+  };
+  scene.background = memory.background;
+  scene.fog = memory.fog;
+  renderer.toneMappingExposure = RENDER.exposure * 1.05;
+  setCastleShown(false);
+  memory.group.visible = true;
+  collision.setLayout(memory.layout);
+  controller.spawn(memory.spawn);
+  controller.heading = controller.camYaw = Math.PI; // toward the dojo
+  controller.camPitch = 0.12;
+  companion.spawn(memory.spawn.clone().add(new Vector3(1.3, 0, 0.8)), Math.PI);
+  lampLights[0].distance = 18;
+  lampLights[1].distance = 140;
+  heroFill.intensity = 3;
+  showCaption('恋雪 — Koyuki’s memory');
+  // the castle's music and wind fade out; Akaza's theme rises from 0:16
+  music.fadeTo(0, 0.8);
+  audio.ambient?.(0);
+  memoryMusic.enter();
+  memory.startShow(); // a fresh fireworks show each visit
+}
+function exitMemory() {
+  const sv = portal.saved;
+  scene.background = sv.background;
+  scene.fog = sv.fog;
+  renderer.toneMappingExposure = sv.exposure;
+  hemi.intensity = sv.hemi;
+  lampLights.forEach((l, i) => ([l.distance, l.decay, l.intensity] = sv.lamps[i]));
+  [heroFill.intensity, heroFill.distance] = sv.fill;
+  memory.group.visible = false;
+  setCastleShown(true);
+  collision.setLayout(castleLayout);
+  // back beside the Compass Needle (not on it), facing it
+  const c = portal.centre;
+  const a = portal.heading + Math.PI;
+  const at = new Vector3(c.x + Math.sin(a) * ARENA.returnOffset, c.y + 0.05, c.z + Math.cos(a) * ARENA.returnOffset);
+  controller.spawn(at);
+  controller.heading = controller.camYaw = Math.atan2(c.x - at.x, c.z - at.z);
+  companion.spawn(at.clone().add(new Vector3(Math.cos(a) * 1.2, 0, -Math.sin(a) * 1.2)), controller.heading);
+  arena.cooldown = ARENA.cooldown;
+  arena.charge = 0;
+}
+function updatePortal(dt) {
+  if (world === 'castle') return;
+  portal.t += dt;
+  const kIn = Math.min(1, portal.t / WIPE_IN), kOut = Math.min(1, portal.t / WIPE_OUT);
+  if (world === 'toMemory') {
+    post.setWipe(easeIn(kIn), 0);
+    if (kIn >= 1) (enterMemory(), (world = 'memoryIn'), (portal.t = 0), post.setWipe(1, 2));
+  } else if (world === 'memoryIn') {
+    post.setWipe(1 - easeOut(kOut), 2);
+    if (kOut >= 1) (post.setWipe(0, 0), (world = 'memory'), (controller.locked = false));
+  } else if (world === 'memory') {
+    if (memory.atWell(controller.pos)) {
+      world = 'toCastle';
+      portal.t = 0;
+      controller.locked = true;
+      audio.splash?.(1);
+      memoryMusic.exit(); // 0.8 s down to silence, then paused
+      memory.stopShow();
+      music.fadeTo(1, 1.4);
+      audio.ambient?.(1);
+    }
+  } else if (world === 'toCastle') {
+    post.setWipe(easeIn(kIn), 1);
+    if (kIn >= 1) (exitMemory(), (world = 'castleIn'), (portal.t = 0));
+  } else if (world === 'castleIn') {
+    post.setWipe(1 - easeOut(kOut), 1);
+    if (kOut >= 1) (post.setWipe(0, 1), (world = 'castle'), (controller.locked = false));
+  }
+}
+const inMemory = () => world === 'memoryIn' || world === 'memory' || world === 'toCastle';
+
+/**
+ * Behind the loading screen: show the memory for one real frame through the full
+ * render + bloom + grade chain (shell sparks included), then put everything back.
+ * Drivers finish some GPU work only on a program's first real draw; doing it here
+ * keeps the very first trip through the portal as smooth as every later one.
+ */
+function prewarmMemoryFrame() {
+  const keep = { bg: scene.background, fog: scene.fog, crows: crows.mesh.visible, sky: atmosphere.sky.visible, embers: atmosphere.embers.visible };
+  const castleVis = Object.keys(castle.cats).map((k) => castle.cats[k].mesh.visible);
+  scene.background = memory.background;
+  scene.fog = memory.fog;
+  setCastleShown(false);
+  memory.group.visible = true;
+  memory.startShow();
+  memory.update(1 / 60, 3, camera, pixelRatio);
+  post.render(1 / 60, time, biwa.fx);
+  memory.stopShow();
+  memory.group.visible = false;
+  Object.keys(castle.cats).forEach((k, i) => (castle.cats[k].mesh.visible = castleVis[i]));
+  crows.mesh.visible = keep.crows;
+  atmosphere.sky.visible = keep.sky;
+  atmosphere.embers.visible = keep.embers;
+  scene.background = keep.bg;
+  scene.fog = keep.fog;
+}
+
+/** Koyuki's memory lights: moonlit hemisphere, a soft warm light over the statue, fireworks flashing the yard. */
+function memoryLights(p) {
+  const L = memory.lighting, f = memory.flash;
+  hemi.color.copy(L.sky);
+  hemi.groundColor.copy(L.ground);
+  hemi.intensity = L.hemi + f.k * 0.15;
+  lampLights[0].position.copy(memory.anchorLight);
+  lampLights[0].color.setRGB(1.0, 0.82, 0.8);
+  lampLights[0].intensity = 7 * (0.9 + 0.1 * Math.sin(time * 1.3));
+  const m = Math.max(f.color.r, f.color.g, f.color.b, 1e-3);
+  lampLights[1].position.copy(f.pos);
+  lampLights[1].color.setRGB(f.color.r / m, f.color.g / m, f.color.b / m);
+  lampLights[1].intensity = 150 * f.k;
+  tmp.set(Math.sin(controller.camYaw), 0, Math.cos(controller.camYaw));
+  heroFill.position.set(p.x - tmp.x * 1.6, p.y + 2.3, p.z - tmp.z * 1.6);
+  heroFill.color.copy(L.fill);
+  rimUniform.value.setRGB(1.0, 0.72, 0.62);
 }
 const clampAbs = (v, m) => Math.max(-m, Math.min(m, v));
 
@@ -348,6 +552,31 @@ function kanaoWade(dt) {
   const moving = sp > 0.4;
   kanaoRippleT = moving ? Math.min(0.42, Math.max(0.18, 1.6 / (sp + 2))) : 1.6;
   ponds.ripple(q.x, q.z, moving ? Math.min(0.7, 0.28 + sp * 0.05) : 0.14);
+}
+
+/**
+ * A Moon Breathing slash lights the hall as it passes: the nearest lantern's slot in the
+ * castle shader (slot 0) and lampLights[0] are borrowed for the flash — no new lights, so
+ * no material recompiles. The lantern takes its slot back as the flash fades.
+ */
+const _slw = new Vector3();
+let slashLampDist = 0;
+function slashLight(shown) {
+  const L = moonHall.slicer.fx.light;
+  const lamp = lampLights[0];
+  if (shown && L.k > 0.01) {
+    _slw.copy(L.pos).add(moonHall.group.position);
+    castleUniforms.uLampPos.value[0].copy(_slw);
+    castleUniforms.uLampCol.value[0].set(L.color.r, L.color.g, L.color.b).multiplyScalar(9 * L.k);
+    if (!slashLampDist) slashLampDist = lamp.distance;
+    lamp.distance = 45;
+    lamp.position.copy(_slw);
+    lamp.color.copy(L.color);
+    lamp.intensity = Math.max(lamp.intensity, 45 * L.k);
+  } else if (slashLampDist) {
+    lamp.distance = slashLampDist;
+    slashLampDist = 0;
+  }
 }
 
 const clock = new Clock();
@@ -380,11 +609,40 @@ function step(dt, rawDt) {
 
   // lights follow Tanjiro and the lanterns around him
   const p = controller.pos;
+  updatePortal(Math.min(rawDt, 0.1)); // real time: a hitch can't stretch the transition
+  memoryMusic.muted = music.muted;
+  audio.setMuted?.(music.muted); // the sound toggle mutes the synthesised effects too
+  memoryMusic.update(Math.min(rawDt, 0.1));
   updateBiome(dt, p);
-  biwa.safe = phase === 'explore' && ponds.inside(p) >= 0; // Doma's hall: the Biwa timer holds
+  // Safe zones: Doma's hall, Kokushibo's hall, Akaza's arena (and Koyuki's memory). The Biwa
+  // timer holds while you're inside one and resumes the moment you step back into the castle.
+  biwa.safe = phase === 'explore' && (world !== 'castle' || ponds.inside(p) >= 0 || moonHall.inside(p) || arena.inside(p));
+  if (inMemory()) {
+    // the castle is hidden and paused; only the memory runs
+    memory.update(dt, time, camera, pixelRatio);
+    memoryLights(p);
+    ponds.update(dt, camera, true);
+    arena.update(dt, camera, controller, true, false, pixelRatio);
+    moonHall.update(dt, camera, time, true);
+    post.slash = 0;
+    controller.fx.fovKick = 0;
+    post.render(dt, time, biwa.fx);
+    adapt(dt, rawDt);
+    stats?.update();
+    return;
+  }
+  const castleShown = castle.visible && !biwa.active;
   ponds.update(dt, camera, biwa.active || !castle.visible); // the water drains the instant the Biwa sounds
   if (kanao.ready) kanaoWade(dt);
   buddha.update(dt, camera, controller, audio, time); // its 15 s loop only runs while he's near a hall
+  arena.update(dt, camera, controller, !castleShown, phase === 'explore' && world === 'castle', pixelRatio);
+  moonHall.update(dt, camera, time, !castleShown, p, audio);
+  if (moonHall.quake > 0) controller.fx.shake = Math.max(controller.fx.shake, 2.3 * moonHall.quake * moonHall.quake); // the earthquake: a jolt on every slam, ~2 s in all, tapering to nothing
+  // Moon Breathing strikes: a crisp, fast jolt, an FOV punch and a violet-white flash frame (look direction untouched)
+  const slashFx = moonHall.slicer.fx;
+  if (slashFx.shake > 0.01) controller.fx.shake = Math.max(controller.fx.shake, 1.7 * slashFx.shake);
+  controller.fx.fovKick = slashFx.fov;
+  post.slash = slashFx.flash;
   castleUniforms.uHeroPos.value.set(p.x, p.y + 2.4, p.z);
   const near = phase === 'estate' || phase === 'gate' ? estateLamps(p) : castle.updateLamps(p);
   const lampsOn = phase === 'estate' || phase === 'gate' || !castle.busy; // castle lamps dim while it rearranges
@@ -393,20 +651,21 @@ function step(dt, rawDt) {
     const l = near[i];
     if (l && lampsOn) {
       lampLights[i].position.set(l.x, l.y, l.z);
-      const c = lampColor(l.cold, biomeK * 0.55, _lc);
+      const c = lampColor(l.cold, biomeK * 0.55, _lc, moonK * 0.6);
       const m = Math.max(c.x, c.y, c.z);
       lampLights[i].color.setRGB(c.x / m, c.y / m, c.z / m);
       // fade a lantern's light as anyone gets close, so no one stands in a blown-out hot spot
       const dT = lampLights[i].position.distanceTo(p);
       const dK = kanao.ready ? lampLights[i].position.distanceTo(companion.pos) : 99;
       const near2 = Math.min(1, (Math.min(dT, dK) / 3) ** 2);
-      const target = (l.cold ? 5 : 18) * near2 * castleUniforms.uLampFade.value; // the lotus glows are a soft wash
+      const target = (l.cold === 1 ? 5 : l.cold ? 4 : 18) * near2 * castleUniforms.uLampFade.value; // the lotus / hall glows are a softer wash
       lampLights[i].intensity += (target - lampLights[i].intensity) * Math.min(1, dt * 6);
     } else lampLights[i].intensity *= 0.9;
   }
+  slashLight(castleShown);
   tmp.set(Math.sin(controller.camYaw), 0, Math.cos(controller.camYaw));
   heroFill.position.set(p.x - tmp.x * 1.6, p.y + 2.3, p.z - tmp.z * 1.6);
-  heroFill.color.copy(WARM.fill).lerp(COLD.fill, biomeK);
+  heroFill.color.copy(WARM.fill).lerp(COLD.fill, biomeK).lerp(MOON.fill, moonK);
   heroFill.color.g -= 0.4 * biwa.fx.flash;
   heroFill.color.b -= 0.25 * biwa.fx.flash;
 
@@ -422,7 +681,24 @@ requestAnimationFrame(frame);
 
 // handy for debugging from the console
 if (DEBUG) {
-  window.__castle = { scene, camera, renderer, post, controller, character, kanao, companion, estate, castle, collision, biwa, crows, music, audio, ponds, buddha };
+  window.__castle = { scene, camera, renderer, post, controller, character, kanao, companion, estate, castle, collision, biwa, crows, music, memoryMusic, audio, ponds, buddha, arena, moonHall, memory };
+  const placeNear = (c, dx, dz, face) => {
+    controller.spawn(new Vector3(c.x + dx, c.y + 0.05, c.z + dz));
+    controller.heading = controller.camYaw = face;
+    companion.spawn(new Vector3(c.x + dx + 1.2, c.y + 0.05, c.z + dz), face);
+  };
+  // Akaza's arena: beside the Compass Needle, facing it (O key); Kokushibo's hall (L key)
+  window.__castle.toArena = () => {
+    const c = arena.centreNear(controller.pos);
+    if (c) placeNear(c, 0, 5, Math.PI);
+    return c;
+  };
+  window.__castle.toMoonHall = () => {
+    const c = moonHall.centreNear(controller.pos);
+    if (c) placeNear(c, 0, 9, Math.PI);
+    return c;
+  };
+  window.__castle.world = () => world;
   // jump to the nearest Lotus Pond (on its engawa, facing the bridge); also the P key
   window.__castle.toPond = () => {
     const n = ponds.nearest(controller.pos);

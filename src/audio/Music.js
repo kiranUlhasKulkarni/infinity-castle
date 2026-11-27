@@ -16,7 +16,7 @@ import { MUSIC } from '../config.js';
  */
 
 let apiPromise = null;
-function loadYouTubeApi(timeoutMs = 15000) {
+export function loadYouTubeApi(timeoutMs = 15000) {
   if (apiPromise) return apiPromise;
   apiPromise = new Promise((resolve, reject) => {
     if (window.YT?.Player) return resolve(window.YT);
@@ -134,6 +134,28 @@ export class Music {
     this.el.classList.add('viz--on');
   }
 
+  /**
+   * Fade the castle track to `to` (0..1 of its normal volume) over `seconds`;
+   * at 0 it pauses, and fading back up resumes it. (Koyuki's memory has its own music.)
+   */
+  fadeTo(to, seconds) {
+    this.fade = { from: this.level ?? 1, to, t: 0, d: Math.max(0.01, seconds) };
+    if (to > 0 && this.ready && this.wantPlay && this.state !== PLAYING) this.player.playVideo();
+  }
+
+  stepFade(dt) {
+    const f = this.fade;
+    if (!f) return;
+    f.t += dt;
+    const k = Math.min(1, f.t / f.d);
+    this.level = f.from + (f.to - f.from) * k;
+    if (this.ready) this.player.setVolume(Math.round(MUSIC.volume * 100 * this.level));
+    if (k >= 1) {
+      this.fade = null;
+      if (this.level <= 0 && this.ready) this.player.pauseVideo();
+    }
+  }
+
   toggleMute() {
     this.muted = !this.muted;
     if (this.ready) {
@@ -172,12 +194,14 @@ export class Music {
   refreshUi() {
     this.el.classList.toggle('viz--muted', this.muted);
     this.el.classList.toggle('viz--failed', this.failed);
-    this.el.setAttribute('aria-label', this.muted ? 'Unmute music' : 'Mute music');
+    this.el.setAttribute('aria-label', this.muted ? 'Unmute sound' : 'Mute sound');
     this.el.setAttribute('aria-pressed', String(this.muted));
   }
 
   tick(t) {
-    const target = this.playing ? 1 : 0;
+    this.stepFade(Math.min(0.1, t - (this.lastT ?? t)));
+    this.lastT = t;
+    const target = this.playing || this.alsoPlaying?.() ? 1 : 0;
     this.energy += (target - this.energy) * (target > this.energy ? 0.06 : 0.12);
     const e = this.energy;
     for (let i = 0; i < this.bars.length; i++) {

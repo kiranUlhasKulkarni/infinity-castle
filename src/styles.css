@@ -205,3 +205,13 @@ html, body, #app {
 @media (prefers-reduced-motion: reduce) {
   .gate__glow, .gate__lattice { animation: none; }
 }
+
+/* ── Portal caption (entering Koyuki's memory) ── */
+.caption {
+  position: fixed; left: 50%; top: 18%; transform: translateX(-50%); z-index: 6; pointer-events: none;
+  font-family: 'Shippori Mincho B1', serif; font-size: clamp(18px, 3.2vw, 30px); letter-spacing: 0.18em;
+  color: #ffe9f1; text-shadow: 0 0 18px rgba(255, 170, 205, 0.8), 0 0 4px rgba(155, 232, 255, 0.7);
+  opacity: 0; white-space: nowrap;
+}
+.caption--on { animation: caption 4.8s ease-in-out 0.4s both; }
+@keyframes caption { 0% { opacity: 0; transform: translate(-50%, 8px); } 18%, 70% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, -6px); } }

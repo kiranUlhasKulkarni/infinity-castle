@@ -18,11 +18,20 @@ function compose(out, o, px, py, pz, qx, qy, qz, qw, sx, sy, sz) {
   out[o + 12] = px; out[o + 13] = py; out[o + 14] = pz; out[o + 15] = 1;
 }
 
-/** A lamp's light colour (linear, × intensity): warm lantern, or an ice lotus's cyan glow; `b` cools warm ones. */
-export function lampColor(cold, b, out) {
-  if (cold) return out.set(0.32, 0.78, 1.5).multiplyScalar(1.7);
-  return out.set(1.0 + (0.4 - 1.0) * b, 0.42 + (0.78 - 0.42) * b, 0.14 + (1.3 - 0.14) * b).multiplyScalar(2.0);
+/**
+ * A lamp's light colour (linear, × intensity) by type: 0 warm lantern, 1 an ice
+ * lotus's cyan glow, 2 blood crimson, 3 indigo (Kokushibo's hall). `b` cools
+ * warm lanterns (Doma's palette), `m` turns them crimson (Kokushibo's).
+ */
+export function lampColor(type, b, out, m = 0) {
+  if (type === 1) return out.set(0.32, 0.78, 1.5).multiplyScalar(1.7);
+  if (type === 2) return out.set(1.5, 0.1, 0.09).multiplyScalar(0.4);
+  if (type === 3) return out.set(0.34, 0.22, 1.25).multiplyScalar(1.2);
+  out.set(1.0 + (0.4 - 1.0) * b, 0.42 + (0.78 - 0.42) * b, 0.14 + (1.3 - 0.14) * b);
+  if (m) out.lerp(_crimson, m);
+  return out.multiplyScalar(2.0);
 }
+const _crimson = new Vector3(1.0, 0.12, 0.1);
 
 /** Spatial key so the morph pairs nearby old blocks with nearby new ones (coherent slides, not a swarm). */
 function spatialKey(x, y, z) {
@@ -163,12 +172,13 @@ export class CastleMeshes {
     found.sort((a, b) => a.d2 - b.d2);
     const pos = castleUniforms.uLampPos.value, col = castleUniforms.uLampCol.value;
     const b = castleUniforms.uBiome.value * 0.55; // in Doma's room even the lanterns run cold
+    const mb = castleUniforms.uMoon.value * 0.6; // in Kokushibo's, crimson
     for (let i = 0; i < MAX_LAMPS; i++) {
       const l = found[i];
       if (l) {
         pos[i].set(l.x, l.y, l.z);
         const flick = 0.9 + 0.1 * Math.sin(castleUniforms.uTime.value * (3 + (l.id % 7)) + l.id);
-        lampColor(l.cold, b, col[i]).multiplyScalar(flick);
+        lampColor(l.cold, b, col[i], mb).multiplyScalar(flick);
       } else {
         pos[i].set(0, -1e5, 0);
         col[i].set(0, 0, 0);
